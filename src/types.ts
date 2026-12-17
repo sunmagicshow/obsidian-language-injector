@@ -1,15 +1,13 @@
-
-// 定义配置接口
-export interface DefaultLanguageSettings {
+// 插件配置接口
+export interface LanguageInjectorSettings {
     customLanguageProperty: string;
-    defaulteLanguage: string;
-    isReplace: boolean;
+    defaultLanguage: string;
+    autoInject: boolean;
 }
 
-// 定义默认设置
-export const DEFAULT_SETTINGS: DefaultLanguageSettings = {
+// 默认设置
+export const DEFAULT_SETTINGS: LanguageInjectorSettings = {
     customLanguageProperty: 'language',
-    defaulteLanguage: '',
-    isReplace: false ,
+    defaultLanguage: '',
+    autoInject: true,
 };
-

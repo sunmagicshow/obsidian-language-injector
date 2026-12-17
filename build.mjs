@@ -1,16 +1,19 @@
 // build.mjs
 /* global console */
 import { build } from 'esbuild';
-import { readFileSync, writeFileSync } from 'fs';
+import { copyFileSync, mkdirSync, rmSync } from 'fs';
 
-// 构建主文件
+// 清理旧的构建产物，保证输出只来自当前源码
+rmSync('dist', { recursive: true, force: true });
+mkdirSync('dist', { recursive: true });
+
 await build({
   entryPoints: ['src/main.ts'],
   bundle: true,
   outfile: 'dist/main.js',
-  platform: 'node',
-  target: 'node16',
-  external: ['fs', 'path', 'electron', 'obsidian'],
+  platform: 'browser',
+  target: 'es2018',
+  external: ['obsidian', 'electron', '@codemirror/*', '@lezer/*'],
   format: 'cjs',
   minify: false,
   sourcemap: false,
@@ -18,11 +21,7 @@ await build({
   legalComments: 'none',
 });
 
-// 复制文件
-try {
-    const Content_manifest = readFileSync('manifest.json', 'utf8');
-    writeFileSync('dist/manifest.json', Content_manifest);
-    console.log('✅ 文件复制成功');
-} catch {
-    console.log('❌ 文件复制失败:');
-}
+// 复制 manifest.json；versions.json 由 GitHub 工作流从仓库根目录直接上传
+copyFileSync('manifest.json', 'dist/manifest.json');
+
+console.log('✅ 构建完成');

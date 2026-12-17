@@ -1,23 +1,29 @@
-import {Plugin, TFile, TAbstractFile, Notice} from 'obsidian';
-import {DEFAULT_SETTINGS, DefaultLanguageSettings} from "./types";
+import {Plugin, TFile, TAbstractFile, Notice, getFrontMatterInfo, parseYaml} from 'obsidian';
+import {DEFAULT_SETTINGS, LanguageInjectorSettings} from "./types";
 import {SettingTab} from "./SettingTab";
-import * as yaml from 'js-yaml';
 import {i18n} from "./i18n";
+import {injectLanguages, normalizeLanguage} from "./codeblocks";
+import {isRecord, normalizeSettings, settingsNeedSave} from "./settings";
 
-export default class LanguageInjectorByTagPlugin extends Plugin {
-    settings: DefaultLanguageSettings = DEFAULT_SETTINGS;
-    //标记是否正在处理文件，避免死循环
-    private isProcessing = false;
+export default class LanguageInjectorPlugin extends Plugin {
+    settings: LanguageInjectorSettings = {...DEFAULT_SETTINGS};
+    // 正在处理的文件路径，避免自己的写入再次触发 modify 造成循环
+    private processing = new Set<string>();
+    // 处理期间又有新事件时记录路径及是否需要强制替换，处理完成后补跑一次
+    private pending = new Map<string, boolean>();
 
-    public async onload() {
-        const loadedData = await this.loadData();
-        this.settings = {...DEFAULT_SETTINGS, ...(loadedData as Partial<DefaultLanguageSettings> || {})};
+    public async onload(): Promise<void> {
+        const raw: unknown = await this.loadData();
+        this.settings = normalizeSettings(raw);
+        if (settingsNeedSave(raw)) {
+            await this.saveData(this.settings);
+        }
 
         this.addSettingTab(new SettingTab(this.app, this));
 
-        // 事件监听：依然保持自动处理（仅填充空白）
+        // 文件保存时自动填充空白代码块语言
         this.registerEvent(this.app.vault.on('modify', (file) => {
-            void this.handleFileModify(file, false); // 自动修改默认不强制替换
+            void this.handleFileModify(file, false);
         }));
 
         this.addCommand({
@@ -32,95 +38,122 @@ export default class LanguageInjectorByTagPlugin extends Plugin {
             id: 'force-replace-language-tags',
             name: i18n.t.general.replace_all_languages,
             callback: () => {
-                const activeFile = this.app.workspace.getActiveFile();
-                if (activeFile)
-                    void this.handleFileModify(activeFile, true);
+                void this.forceReplaceActiveFile();
             },
         });
     }
 
+    private readLanguage(content: string): string {
+        const info = getFrontMatterInfo(content);
+        if (!info.exists) return '';
 
-    /**
-     * 插件卸载时的清理逻辑
-     */
-    public onunload(): void {
-        new Notice(i18n.t.general.plugin_unloaded);
+        let parsed: unknown;
+        try {
+            parsed = parseYaml(info.frontmatter);
+        } catch {
+            return '';
+        }
+        if (!isRecord(parsed)) return '';
+
+        const value = parsed[this.settings.customLanguageProperty];
+        return typeof value === 'string' ? normalizeLanguage(value) : '';
     }
 
-    private async insertLanguagePropertyToFrontmatter() {
+    private async insertLanguagePropertyToFrontmatter(): Promise<void> {
         const activeFile = this.app.workspace.getActiveFile();
         if (!activeFile || activeFile.extension !== 'md') {
             new Notice(i18n.t.general.no_active_file);
             return;
         }
 
-        try {
-            await this.app.fileManager.processFrontMatter(activeFile, (frontmatter) => {
-                const propertyKey = this.settings.customLanguageProperty;
-                const defaultLangValue = this.settings.defaulteLanguage;
+        const propertyKey = this.settings.customLanguageProperty;
+        const defaultLanguage = normalizeLanguage(this.settings.defaultLanguage);
+        if (!defaultLanguage) {
+            new Notice(i18n.t.general.empty_default_language);
+            return;
+        }
 
+        let alreadyExists = false;
+        try {
+            await this.app.fileManager.processFrontMatter(activeFile, (frontmatter: Record<string, unknown>) => {
                 if (propertyKey in frontmatter) {
-                    new Notice(i18n.t.general.already_exists.replace('{propertyKey}', propertyKey));
+                    alreadyExists = true;
                     return;
                 }
-                frontmatter[propertyKey] = defaultLangValue || "";
+                frontmatter[propertyKey] = defaultLanguage;
             });
         } catch {
             new Notice(i18n.t.general.failed_to_insert_property);
+            return;
         }
+
+        new Notice(alreadyExists
+            ? i18n.t.general.already_exists.replace('{propertyKey}', propertyKey)
+            : i18n.t.general.inserted_property.replace('{propertyKey}', propertyKey));
     }
 
-    private async handleFileModify(file: TAbstractFile, forceReplace: boolean = false) {
-        //  非 md 文件跳过
+    private async forceReplaceActiveFile(): Promise<void> {
+        const activeFile = this.app.workspace.getActiveFile();
+        if (!activeFile || activeFile.extension !== 'md') {
+            new Notice(i18n.t.general.no_active_file);
+            return;
+        }
+        await this.handleFileModify(activeFile, true);
+    }
+
+    private async handleFileModify(file: TAbstractFile, forceReplace: boolean = false): Promise<void> {
+        // 非 md 文件跳过
         if (!(file instanceof TFile) || file.extension !== 'md') return;
-        if (this.isProcessing) return;
+        // 用户关闭自动注入后，仅允许手动命令处理
+        if (!forceReplace && !this.settings.autoInject) return;
 
+        if (this.processing.has(file.path)) {
+            this.pending.set(file.path, (this.pending.get(file.path) ?? false) || forceReplace);
+            return;
+        }
+
+        this.processing.add(file.path);
         try {
-            // 标记为正在处理
-            this.isProcessing = true;
-
-            const content = await this.app.vault.cachedRead(file);
-            const frontmatter = this.parseFrontMatterFromContent(content);
-            const langValue = frontmatter?.[this.settings.customLanguageProperty];
-            const defaultLang = typeof langValue === 'string' ? langValue : '';
-
-            if (!defaultLang) return;
-
-            const newContent = this.updateCodeBlocks(content, defaultLang, forceReplace);
-            // 只有内容真的变化且非空时才修改
-            if (newContent && newContent !== content) {
-                await this.app.vault.modify(file, newContent);
+            // 先做一次低成本检查：没有属性或无需改动时不进入写入流程
+            const current = await this.app.vault.cachedRead(file);
+            const language = this.readLanguage(current);
+            if (!language) {
+                if (forceReplace) {
+                    new Notice(i18n.t.general.no_language_property
+                        .replace('{propertyKey}', this.settings.customLanguageProperty));
+                }
+                return;
             }
+
+            const updated = injectLanguages(current, language, forceReplace);
+            if (updated === current) {
+                if (forceReplace) new Notice(i18n.t.general.nothing_to_replace);
+                return;
+            }
+
+            // process() 的读取与写入是原子的，避免覆盖用户同时进行的编辑
+            let applied = false;
+            await this.app.vault.process(file, (content) => {
+                const freshLanguage = this.readLanguage(content);
+                if (!freshLanguage) return content;
+                const next = injectLanguages(content, freshLanguage, forceReplace);
+                applied = next !== content;
+                return next;
+            });
+
+            if (forceReplace) {
+                new Notice(applied ? i18n.t.general.replaced_all_languages : i18n.t.general.nothing_to_replace);
+            }
+        } catch (error) {
+            console.error(`[language-injector] 处理文件失败：${file.path}`, error);
+            if (forceReplace) new Notice(i18n.t.general.failed_to_process);
         } finally {
-            // 无论是否出错，都标记为处理完成
-            this.isProcessing = false;
-        }
-    }
-
-    parseFrontMatterFromContent(content: string): Record<string, unknown> | null {
-        const frontmatterRegex = /^---\n([\s\S]*?)\n---/;
-        const match = content.match(frontmatterRegex);
-
-        if (!match) return null;
-
-        try {
-            return yaml.load(match[1]) as Record<string, unknown>;
-        } catch {
-            return null;
-        }
-    }
-
-    updateCodeBlocks(content: string, defaultLanguage: string, forceReplace: boolean): string {
-        const codeBlockRegex = /```([^\n]*)\n([\s\S]*?)\n```/g;
-
-        return content.replace(codeBlockRegex, (match, language, code) => {
-            const trimmedLanguage = language.trim();
-
-            if (forceReplace || trimmedLanguage === '') {
-                return `\`\`\`${defaultLanguage}\n${code.trimEnd()}\n\`\`\``;
-            } else {
-                return match;
+            this.processing.delete(file.path);
+            const pendingForce = this.pending.get(file.path);
+            if (pendingForce !== undefined) {
+                this.pending.delete(file.path);
+                void this.handleFileModify(file, pendingForce);
             }
-        });
+        }
     }
 }

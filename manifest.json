@@ -1,10 +1,9 @@
 {
   "id": "language-injector",
   "name": "Language Injector",
-  "version": "1.0.0",
-  "description": "Inject language mark into code blocks with property.",
+  "version": "1.0.1",
+  "description": "Inject a frontmatter language property into Markdown code blocks in Obsidian.",
   "author": "蓝星晓夜",
-  "minAppVersion": "1.8.7",
-  "isDesktopOnly": true
+  "minAppVersion": "1.13.0",
+  "isDesktopOnly": false
 }
-
