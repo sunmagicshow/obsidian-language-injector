@@ -1,4 +1,3 @@
-/* global console, process, URL */
 /**
  * 单元测试：用 esbuild 把纯逻辑模块打包成临时 ESM，再直接运行断言。
  * 这样无需引入额外的测试框架，也不会把 Obsidian API 带进测试。

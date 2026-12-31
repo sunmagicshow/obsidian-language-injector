@@ -1,6 +1,6 @@
 {
   "name": "obsidian-language-injector",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "main": "dist/main.js",
   "packageManager": "pnpm@12.29.0",
@@ -14,16 +14,16 @@
   },
   "devDependencies": {
     "@types/node": "^25.3.5",
-    "@typescript-eslint/eslint-plugin": "^8.56.1",
-    "@typescript-eslint/parser": "^8.56.1",
-    "esbuild": "^0.27.3",
-    "eslint": "^10.0.2",
-    "eslint-plugin-obsidianmd": "^0.1.9",
-    "obsidian": "^1.7.2",
+    "@typescript-eslint/eslint-plugin": "^8.76.0",
+    "@typescript-eslint/parser": "^8.76.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "eslint-plugin-obsidianmd": "^0.6.0",
+    "obsidian": "^1.16.0",
     "typescript": "^5.7.3"
   },
   "keywords": [],
   "author": "",
   "license": "MIT",
-  "description": "Inject a frontmatter language property into Markdown code blocks in Obsidian."
+  "description": "Inject a frontmatter language property into Markdown code blocks."
 }

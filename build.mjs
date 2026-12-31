@@ -1,5 +1,4 @@
 // build.mjs
-/* global console */
 import { build } from 'esbuild';
 import { copyFileSync, mkdirSync, rmSync } from 'fs';
 
@@ -24,4 +23,4 @@ await build({
 // 复制 manifest.json；versions.json 由 GitHub 工作流从仓库根目录直接上传
 copyFileSync('manifest.json', 'dist/manifest.json');
 
-console.log('✅ 构建完成');
+console.warn('✅ 构建完成');
